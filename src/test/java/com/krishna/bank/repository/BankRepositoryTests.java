@@ -7,6 +7,7 @@ import com.krishna.bank.entity.Customer;
 import com.krishna.bank.entity.Transaction;
 import com.krishna.bank.entity.TransactionType;
 import jakarta.persistence.EntityManager;
+import org.hibernate.engine.spi.SessionImplementor;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -21,6 +22,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -182,6 +184,58 @@ class BankRepositoryTests {
 			Set<String> accountIndexes = indexNames(connection, "accounts");
 			assertThat(accountIndexes).contains("uk_accounts_account_number", "idx_accounts_customer_id");
 		}
+	}
+
+	@Test
+	void findIdsByAccountNumberInReturnsProjectionsWithoutLoadingEntities() {
+		Customer customer = customerRepository.saveAndFlush(
+			new Customer("Deepa Menon", "deepa@example.com", "9876533333")
+		);
+		Account first = accountRepository.saveAndFlush(
+			new Account("200000000001", AccountType.SAVINGS, customer)
+		);
+		Account second = accountRepository.saveAndFlush(
+			new Account("200000000002", AccountType.CURRENT, customer)
+		);
+		entityManager.clear();
+
+		List<AccountIdView> views = accountRepository.findIdsByAccountNumberIn(
+			List.of("200000000001", "200000000002", "999999999999")
+		);
+
+		assertThat(views).containsExactlyInAnyOrder(
+			new AccountIdView(first.getId(), "200000000001"),
+			new AccountIdView(second.getId(), "200000000002")
+		);
+		int managedCount = entityManager.unwrap(SessionImplementor.class)
+			.getPersistenceContext()
+			.getNumberOfManagedEntities();
+		assertThat(managedCount).isZero();
+	}
+
+	@Test
+	void pessimisticWriteLockQueriesLoadAndPersistBalanceChanges() {
+		Customer customer = customerRepository.saveAndFlush(
+			new Customer("Nikhil Joshi", "nikhil@example.com", "9876544444")
+		);
+		Account saved = accountRepository.saveAndFlush(
+			new Account("300000000001", AccountType.SAVINGS, customer)
+		);
+		entityManager.clear();
+
+		Account lockedByNumber = accountRepository.findByAccountNumberForUpdate("300000000001").orElseThrow();
+		lockedByNumber.credit(new BigDecimal("250.00"));
+		accountRepository.flush();
+		entityManager.clear();
+
+		Account lockedById = accountRepository.findByIdForUpdate(saved.getId()).orElseThrow();
+		assertThat(lockedById.getBalance()).isEqualByComparingTo(new BigDecimal("250.00"));
+		lockedById.debit(new BigDecimal("100.00"));
+		accountRepository.flush();
+		entityManager.clear();
+
+		Account reloaded = accountRepository.findById(saved.getId()).orElseThrow();
+		assertThat(reloaded.getBalance()).isEqualByComparingTo(new BigDecimal("150.00"));
 	}
 
 	private String columnType(Connection connection, String table, String column) throws SQLException {

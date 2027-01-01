@@ -1,5 +1,7 @@
 package com.krishna.bank.entity;
 
+import com.krishna.bank.exception.BadRequestException;
+import com.krishna.bank.exception.ConflictException;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -29,6 +31,7 @@ import java.util.Objects;
 public class Account {
 
 	private static final BigDecimal INITIAL_BALANCE = new BigDecimal("0.00");
+	public static final BigDecimal MAX_BALANCE = new BigDecimal("99999999999999999.99");
 
 	@Id
 	@GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -106,5 +109,57 @@ public class Account {
 
 	public Instant getCreatedAt() {
 		return createdAt;
+	}
+
+	public void credit(BigDecimal amount) {
+		BigDecimal normalized = validateAmount(amount);
+		ensureActive();
+
+		BigDecimal updated = this.balance.add(normalized);
+		if (updated.compareTo(MAX_BALANCE) > 0) {
+			throw new ConflictException(
+				"BALANCE_LIMIT_EXCEEDED",
+				"Resulting balance exceeds maximum supported limit"
+			);
+		}
+		this.balance = updated;
+	}
+
+	public void debit(BigDecimal amount) {
+		BigDecimal normalized = validateAmount(amount);
+		ensureActive();
+
+		if (this.balance.compareTo(normalized) < 0) {
+			throw new ConflictException(
+				"INSUFFICIENT_BALANCE",
+				"Insufficient balance for withdrawal or transfer"
+			);
+		}
+		this.balance = this.balance.subtract(normalized);
+	}
+
+	private void ensureActive() {
+		if (this.status != AccountStatus.ACTIVE) {
+			throw new ConflictException(
+				"ACCOUNT_NOT_ACTIVE",
+				"Account is " + this.status + " and cannot send or receive money"
+			);
+		}
+	}
+
+	private static BigDecimal validateAmount(BigDecimal amount) {
+		if (amount == null) {
+			throw new BadRequestException("INVALID_AMOUNT", "Amount is required");
+		}
+		if (amount.scale() > 2) {
+			throw new BadRequestException("INVALID_AMOUNT", "Amount must have at most 2 decimal places");
+		}
+		if (amount.compareTo(BigDecimal.ZERO) <= 0) {
+			throw new BadRequestException("INVALID_AMOUNT", "Amount must be greater than 0");
+		}
+		if (amount.compareTo(MAX_BALANCE) > 0) {
+			throw new BadRequestException("INVALID_AMOUNT", "Amount exceeds maximum allowed value");
+		}
+		return amount.setScale(2);
 	}
 }

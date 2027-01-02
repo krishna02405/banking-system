@@ -1,12 +1,18 @@
 package com.krishna.bank.controller;
 
 import com.krishna.bank.dto.AccountResponse;
+import com.krishna.bank.dto.TransactionResponse;
 import com.krishna.bank.entity.AccountStatus;
 import com.krishna.bank.entity.AccountType;
+import com.krishna.bank.entity.TransactionType;
 import com.krishna.bank.exception.BadRequestException;
+import com.krishna.bank.exception.ConflictException;
 import com.krishna.bank.exception.ResourceNotFoundException;
 import com.krishna.bank.service.AccountService;
+import com.krishna.bank.service.TransactionService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.http.MediaType;
@@ -17,6 +23,8 @@ import java.math.BigDecimal;
 import java.time.Instant;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -32,6 +40,9 @@ class AccountControllerTest {
 
 	@MockitoBean
 	private AccountService accountService;
+
+	@MockitoBean
+	private TransactionService transactionService;
 
 	@Test
 	void openAccountReturns201WithLocation() throws Exception {
@@ -118,5 +129,76 @@ class AccountControllerTest {
 			.andExpect(status().isNotFound())
 			.andExpect(jsonPath("$.status").value(404))
 			.andExpect(jsonPath("$.errorCode").value("ACCOUNT_NOT_FOUND"));
+	}
+
+	@Test
+	void depositReturns200WithTransactionResponse() throws Exception {
+		TransactionResponse response = new TransactionResponse(
+			10L,
+			TransactionType.DEPOSIT,
+			new BigDecimal("500.00"),
+			null,
+			"000123456789",
+			new BigDecimal("500.00"),
+			Instant.parse("2027-01-02T10:00:00Z")
+		);
+		when(transactionService.deposit(eq("000123456789"), any())).thenReturn(response);
+
+		mockMvc.perform(post("/api/accounts/000123456789/deposit")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+					{"amount":500}
+					"""))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.id").value(10))
+			.andExpect(jsonPath("$.type").value("DEPOSIT"))
+			.andExpect(jsonPath("$.amount").value(500.00))
+			.andExpect(jsonPath("$.fromAccountNumber").isEmpty())
+			.andExpect(jsonPath("$.toAccountNumber").value("000123456789"))
+			.andExpect(jsonPath("$.balanceAfter").value(500.00));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"0", "-1", "10.555", "10.500"})
+	void depositRejectsZeroNegativeAndExtraDecimalAmounts(String rawAmount) throws Exception {
+		mockMvc.perform(post("/api/accounts/000123456789/deposit")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"amount\":" + rawAmount + "}"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.status").value(400))
+			.andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"))
+			.andExpect(jsonPath("$.path").value("/api/accounts/000123456789/deposit"));
+
+		verifyNoInteractions(transactionService);
+	}
+
+	@Test
+	void depositReturns404WhenAccountMissing() throws Exception {
+		when(transactionService.deposit(eq("000123456789"), any()))
+			.thenThrow(new ResourceNotFoundException("ACCOUNT_NOT_FOUND", "Account not found: 000123456789"));
+
+		mockMvc.perform(post("/api/accounts/000123456789/deposit")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+					{"amount":100.00}
+					"""))
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.status").value(404))
+			.andExpect(jsonPath("$.errorCode").value("ACCOUNT_NOT_FOUND"));
+	}
+
+	@Test
+	void depositReturns409WhenAccountNotActive() throws Exception {
+		when(transactionService.deposit(eq("000123456789"), any()))
+			.thenThrow(new ConflictException("ACCOUNT_NOT_ACTIVE", "Account is FROZEN and cannot send or receive money"));
+
+		mockMvc.perform(post("/api/accounts/000123456789/deposit")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+					{"amount":100.00}
+					"""))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.status").value(409))
+			.andExpect(jsonPath("$.errorCode").value("ACCOUNT_NOT_ACTIVE"));
 	}
 }

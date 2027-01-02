@@ -1,8 +1,11 @@
 package com.krishna.bank.controller;
 
 import com.krishna.bank.dto.AccountResponse;
+import com.krishna.bank.dto.AmountRequest;
 import com.krishna.bank.dto.CreateAccountRequest;
+import com.krishna.bank.dto.TransactionResponse;
 import com.krishna.bank.service.AccountService;
+import com.krishna.bank.service.TransactionService;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -20,9 +23,11 @@ import java.net.URI;
 public class AccountController {
 
 	private final AccountService accountService;
+	private final TransactionService transactionService;
 
-	public AccountController(AccountService accountService) {
+	public AccountController(AccountService accountService, TransactionService transactionService) {
 		this.accountService = accountService;
+		this.transactionService = transactionService;
 	}
 
 	@PostMapping
@@ -38,5 +43,13 @@ public class AccountController {
 	@GetMapping("/{number}")
 	public ResponseEntity<AccountResponse> getAccount(@PathVariable String number) {
 		return ResponseEntity.ok(accountService.getAccountByNumber(number));
+	}
+
+	@PostMapping("/{number}/deposit")
+	public ResponseEntity<TransactionResponse> deposit(
+		@PathVariable String number,
+		@Valid @RequestBody AmountRequest request
+	) {
+		return ResponseEntity.ok(transactionService.deposit(number, request));
 	}
 }

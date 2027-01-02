@@ -201,4 +201,87 @@ class AccountControllerTest {
 			.andExpect(jsonPath("$.status").value(409))
 			.andExpect(jsonPath("$.errorCode").value("ACCOUNT_NOT_ACTIVE"));
 	}
+
+	@Test
+	void withdrawReturns200WithTransactionResponse() throws Exception {
+		TransactionResponse response = new TransactionResponse(
+			11L,
+			TransactionType.WITHDRAWAL,
+			new BigDecimal("200.00"),
+			"000123456789",
+			null,
+			new BigDecimal("300.00"),
+			Instant.parse("2027-01-02T11:00:00Z")
+		);
+		when(transactionService.withdraw(eq("000123456789"), any())).thenReturn(response);
+
+		mockMvc.perform(post("/api/accounts/000123456789/withdraw")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+					{"amount":200}
+					"""))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.id").value(11))
+			.andExpect(jsonPath("$.type").value("WITHDRAWAL"))
+			.andExpect(jsonPath("$.amount").value(200.00))
+			.andExpect(jsonPath("$.fromAccountNumber").value("000123456789"))
+			.andExpect(jsonPath("$.toAccountNumber").isEmpty())
+			.andExpect(jsonPath("$.balanceAfter").value(300.00));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"0", "-1", "10.555", "10.500"})
+	void withdrawRejectsInvalidAmounts(String rawAmount) throws Exception {
+		mockMvc.perform(post("/api/accounts/000123456789/withdraw")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"amount\":" + rawAmount + "}"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.status").value(400))
+			.andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"))
+			.andExpect(jsonPath("$.path").value("/api/accounts/000123456789/withdraw"));
+
+		verifyNoInteractions(transactionService);
+	}
+
+	@Test
+	void withdrawReturns404WhenAccountMissing() throws Exception {
+		when(transactionService.withdraw(eq("000123456789"), any()))
+			.thenThrow(new ResourceNotFoundException("ACCOUNT_NOT_FOUND", "Account not found: 000123456789"));
+
+		mockMvc.perform(post("/api/accounts/000123456789/withdraw")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+					{"amount":100.00}
+					"""))
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.status").value(404))
+			.andExpect(jsonPath("$.errorCode").value("ACCOUNT_NOT_FOUND"));
+	}
+
+	@Test
+	void withdrawReturns409OnInsufficientBalanceOrInactiveAccount() throws Exception {
+		when(transactionService.withdraw(eq("000123456789"), any()))
+			.thenThrow(new ConflictException("INSUFFICIENT_BALANCE", "Insufficient balance"));
+
+		mockMvc.perform(post("/api/accounts/000123456789/withdraw")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+					{"amount":999.00}
+					"""))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.status").value(409))
+			.andExpect(jsonPath("$.errorCode").value("INSUFFICIENT_BALANCE"));
+
+		when(transactionService.withdraw(eq("000123456789"), any()))
+			.thenThrow(new ConflictException("ACCOUNT_NOT_ACTIVE", "Account is FROZEN"));
+
+		mockMvc.perform(post("/api/accounts/000123456789/withdraw")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+					{"amount":10.00}
+					"""))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.status").value(409))
+			.andExpect(jsonPath("$.errorCode").value("ACCOUNT_NOT_ACTIVE"));
+	}
 }

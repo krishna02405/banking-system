@@ -52,4 +52,12 @@ public class AccountController {
 	) {
 		return ResponseEntity.ok(transactionService.deposit(number, request));
 	}
+
+	@PostMapping("/{number}/withdraw")
+	public ResponseEntity<TransactionResponse> withdraw(
+		@PathVariable String number,
+		@Valid @RequestBody AmountRequest request
+	) {
+		return ResponseEntity.ok(transactionService.withdraw(number, request));
+	}
 }
